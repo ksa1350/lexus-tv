@@ -1,4 +1,4 @@
-// Shared real-time sync (MQTT 3.1.1 over WSS) & YouTube utilities
+// Shared real-time sync (MQTT 3.1.1 over WSS) & fast YouTube utilities
 (function (global) {
   'use strict';
 
@@ -64,7 +64,7 @@
   function buildConnectPacket(clientId) {
     var vh = concatBytes([
       mqttStr('MQTT'),
-      new Uint8Array([0x04, 0x02, 0x00, 0x1e]) // MQTT 3.1.1, cleanSession=1, keepalive=30s
+      new Uint8Array([0x04, 0x02, 0x00, 0x14]) // MQTT 3.1.1, cleanSession=1, keepalive=20s
     ]);
     var pl = mqttStr(clientId);
     return concatBytes([new Uint8Array([0x10]), mqttRemLen(vh.length + pl.length), vh, pl]);
@@ -74,7 +74,7 @@
     var body = concatBytes([
       new Uint8Array([(packetId >> 8) & 0xff, packetId & 0xff]),
       mqttStr(topic),
-      new Uint8Array([0x00]) // QoS 0
+      new Uint8Array([0x00])
     ]);
     return concatBytes([new Uint8Array([0x82]), mqttRemLen(body.length), body]);
   }
@@ -177,6 +177,16 @@
     return 'https://i.ytimg.com/vi/' + encodeURIComponent(videoId) + '/hqdefault.jpg';
   }
 
+  function compactItem(item) {
+    if (!item || !item.videoId) return null;
+    return {
+      videoId: String(item.videoId),
+      title: String(item.title || 'فيديو يوتيوب').slice(0, 120),
+      channel: String(item.channel || 'YouTube').slice(0, 60),
+      duration: Number(item.duration) || 0
+    };
+  }
+
   async function fetchVideoMeta(videoId) {
     var fallback = {
       videoId: videoId,
@@ -194,31 +204,27 @@
         title: data.title || fallback.title,
         channel: data.author_name || fallback.channel,
         duration: 0,
-        thumbnail: data.thumbnail_url || fallback.thumbnail
+        thumbnail: videoThumbnail(videoId)
       };
     } catch (e) {
       return fallback;
     }
   }
 
-  async function searchYouTube(query) {
-    var q = String(query || '').trim();
-    if (!q) return [];
-    var lastError = null;
+  function fetchFromPipedInstance(base, q) {
+    var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = setTimeout(function () {
+      if (controller) controller.abort();
+    }, 5000);
 
-    for (var i = 0; i < PIPED_INSTANCES.length; i++) {
-      var base = PIPED_INSTANCES[i];
-      var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      var timer = setTimeout(function () {
-        if (controller) controller.abort();
-      }, 6500);
-
-      try {
-        var url = base + '/search?q=' + encodeURIComponent(q) + '&filter=videos';
-        var res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+    var url = base + '/search?q=' + encodeURIComponent(q) + '&filter=videos';
+    return fetch(url, controller ? { signal: controller.signal } : undefined)
+      .then(function (res) {
         clearTimeout(timer);
-        if (!res.ok) continue;
-        var data = await res.json();
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (data) {
         var items = Array.isArray(data.items) ? data.items : [];
         var mapped = [];
         for (var j = 0; j < items.length; j++) {
@@ -234,13 +240,43 @@
             thumbnail: videoThumbnail(parsed.videoId)
           });
         }
-        if (mapped.length > 0) return mapped;
-      } catch (err) {
+        if (mapped.length === 0) throw new Error('EMPTY');
+        return mapped;
+      })
+      .catch(function (err) {
         clearTimeout(timer);
-        lastError = err;
+        throw err;
+      });
+  }
+
+  // Race all Piped instances in parallel for fastest response
+  function searchYouTube(query) {
+    var q = String(query || '').trim();
+    if (!q) return Promise.resolve([]);
+
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      var failed = 0;
+      var total = PIPED_INSTANCES.length;
+
+      for (var i = 0; i < total; i++) {
+        fetchFromPipedInstance(PIPED_INSTANCES[i], q).then(
+          function (results) {
+            if (!settled) {
+              settled = true;
+              resolve(results);
+            }
+          },
+          function (err) {
+            failed++;
+            if (!settled && failed >= total) {
+              settled = true;
+              reject(err || new Error('SEARCH_UNAVAILABLE'));
+            }
+          }
+        );
       }
-    }
-    throw lastError || new Error('SEARCH_UNAVAILABLE');
+    });
   }
 
   function createSyncChannel(options) {
@@ -255,7 +291,7 @@
     var ws = null;
     var closed = false;
     var ready = false;
-    var retryMs = 1000;
+    var retryMs = 400;
     var retryTimer = null;
     var pingTimer = null;
     var outbox = [];
@@ -326,18 +362,15 @@
         var end = pos + remLen;
 
         if (pktType === 2) {
-          // CONNACK
           if (buf[pos + 1] === 0 && ws && ws.readyState === 1) {
             ws.send(buildSubscribePacket(1, topic));
           }
         } else if (pktType === 9) {
-          // SUBACK -> fully ready!
           ready = true;
-          retryMs = 1000;
+          retryMs = 400;
           onStatus('open');
           flushOutbox();
         } else if (pktType === 3) {
-          // PUBLISH
           var tLen = (buf[pos] << 8) | buf[pos + 1];
           var qos = (flags >> 1) & 0x03;
           var pStart = pos + 2 + tLen + (qos > 0 ? 2 : 0);
@@ -383,7 +416,7 @@
             if (ws && ws.readyState === 1) {
               try { ws.send(buildPingPacket()); } catch (e) {}
             }
-          }, 20000);
+          }, 15000);
         } catch (e) {
           scheduleReconnect(true);
         }
@@ -423,7 +456,7 @@
       if (switchBroker) brokerIdx = (brokerIdx + 1) % MQTT_BROKERS.length;
       retryTimer = setTimeout(function () {
         retryTimer = null;
-        retryMs = Math.min(retryMs * 1.5, 5000);
+        retryMs = Math.min(retryMs * 1.5, 4000);
         connect();
       }, retryMs);
     }
@@ -432,7 +465,7 @@
       if (closed) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (!ws || ws.readyState === 2 || ws.readyState === 3) {
-        retryMs = 500;
+        retryMs = 300;
         connect();
       }
     }
@@ -464,7 +497,6 @@
         } catch (e) {}
       }
 
-      // Queue until connected so taps during reconnect are never lost
       outbox.push(serialized);
       if (outbox.length > 20) outbox.shift();
       if (!ws || ws.readyState > 1) {
@@ -506,6 +538,7 @@
     formatTime: formatTime,
     parseYouTubeInput: parseYouTubeInput,
     videoThumbnail: videoThumbnail,
+    compactItem: compactItem,
     fetchVideoMeta: fetchVideoMeta,
     searchYouTube: searchYouTube,
     createSyncChannel: createSyncChannel

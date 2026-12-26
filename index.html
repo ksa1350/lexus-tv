@@ -8,8 +8,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./tokens.css?v=3">
-  <link rel="stylesheet" href="./styles.css?v=3">
+  <link rel="stylesheet" href="./tokens.css?v=4">
+  <link rel="stylesheet" href="./styles.css?v=4">
 </head>
 <body class="tv-body">
   <main class="tv-stage" id="tv-stage">
@@ -18,10 +18,10 @@
       <div id="yt-player"></div>
     </div>
 
-    <!-- Transparent Tap/Click Layer for One-Click / Double-Click Fullscreen -->
-    <div class="tv-click-layer is-hidden" id="tv-click-layer" aria-label="اضغط على الشاشة لملء الشاشة"></div>
+    <!-- Transparent Tap/Click Layer: Single/Double click toggles Clean Full-Viewport Cinema Mode (never blacks out) -->
+    <div class="tv-click-layer is-hidden" id="tv-click-layer" aria-label="اضغط على الشاشة للتبديل لملء الشاشة"></div>
 
-    <!-- Top Cockpit HUD (shown when video is loaded) -->
+    <!-- Top Cockpit HUD (shown when video is loaded and not in Cinema Mode) -->
     <header class="tv-hud-top is-hidden" id="tv-hud-top">
       <h2 class="tv-now-title" id="tv-now-title">يوتيوب السيارة</h2>
       <div class="tv-hud-meta">
@@ -35,11 +35,11 @@
           </svg>
           الباركود
         </button>
-        <button type="button" class="btn btn--sm" id="btn-fullscreen">
+        <button type="button" class="btn btn--sm" id="btn-cinema-mode">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <path d="M8 3H3v5M21 8V3h-5M3 16v5h5M16 21h5v-5"></path>
           </svg>
-          <span>ملء الشاشة</span>
+          <span id="label-cinema-mode">ملء الشاشة</span>
         </button>
       </div>
     </header>
@@ -74,7 +74,9 @@
 
         <div class="tv-controls-group">
           <span class="tv-time-readout" id="tv-time-readout">0:00 / 0:00</span>
-          <button type="button" class="btn btn--sm" id="btn-mute" aria-label="كتم الصوت">الصوت</button>
+          <button type="button" class="btn btn--sm" id="btn-vol-down" aria-label="خفض الصوت">-</button>
+          <button type="button" class="btn btn--sm" id="btn-mute" aria-label="كتم الصوت">كتم</button>
+          <button type="button" class="btn btn--sm" id="btn-vol-up" aria-label="رفع الصوت">+</button>
         </div>
       </div>
     </footer>
@@ -121,7 +123,7 @@
             </li>
             <li>
               <span class="tv-step-num">03</span>
-              <span>يشتغل الفيديو مباشرة هنا وتتحكم بالصوت والتقديم من الجوال.</span>
+              <span>تحكم بملء الشاشة والجودة والترجمة والصوت والقائمة مباشرة من جوالك.</span>
             </li>
           </ol>
 
@@ -129,7 +131,6 @@
             <span class="tv-conn-text" id="tv-pair-status" data-state="connecting">جاري تجهيز الاتصال…</span>
             <div class="tv-pair-actions">
               <button type="button" class="btn btn--primary is-hidden" id="btn-close-qr">رجوع للفيديو</button>
-              <button type="button" class="btn" id="btn-pair-fullscreen">ملء الشاشة</button>
               <button type="button" class="btn btn--ghost" id="btn-new-code">رمز جديد</button>
               <a class="btn btn--ghost" id="link-open-remote" href="./remote.html">وضع ريموت الجوال</a>
             </div>
@@ -142,9 +143,9 @@
     <div class="tv-toast is-hidden" id="tv-toast" role="status" aria-live="polite"></div>
   </main>
 
-  <script src="./qr-lib.js?v=3"></script>
-  <script src="./sync.js?v=3"></script>
-  <script src="./tv.js?v=3"></script>
+  <script src="./qr-lib.js?v=4"></script>
+  <script src="./sync.js?v=4"></script>
+  <script src="./tv.js?v=4"></script>
   <script src="https://www.youtube.com/iframe_api" async></script>
 </body>
 </html>

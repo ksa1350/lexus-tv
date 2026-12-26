@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>ريموت يوتيوب السيارة</title>
-  <meta name="description" content="ريموت جوال للبحث وتشغيل اليوتيوب والتحكم بالصوت والتقديم على شاشة السيارة مباشرة.">
+  <meta name="description" content="ريموت جوال للبحث وتشغيل اليوتيوب والتحكم بالجودة والترجمة والصوت وملء الشاشة على شاشة السيارة مباشرة.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./tokens.css?v=3">
-  <link rel="stylesheet" href="./styles.css?v=3">
+  <link rel="stylesheet" href="./tokens.css?v=4">
+  <link rel="stylesheet" href="./styles.css?v=4">
 </head>
 <body>
   <div class="remote-shell">
@@ -24,7 +24,7 @@
       </button>
     </header>
 
-    <!-- Manual Room Code Join Panel (shown if no room or user clicks change) -->
+    <!-- Manual Room Code Join Panel -->
     <section class="join-panel is-hidden" id="join-panel" aria-label="إدخال رمز شاشة السيارة">
       <h2>ادخل رمز الربط الظاهر على شاشة السيارة</h2>
       <p>افتح الموقع على شاشة اللكزس، ثم امسح الباركود أو اكتب الرمز المكوّن من 6 أرقام هنا.</p>
@@ -55,13 +55,13 @@
               type="search"
               id="search-input"
               class="input"
-              placeholder="ابحث في يوتيوب أو الصق رابط فيديو..."
+              placeholder="ابحث في يوتيوب أو الصق رابط فيديو…"
               autocomplete="off"
             >
             <button type="submit" class="btn btn--primary" id="btn-search-go">بحث</button>
             <button type="button" class="btn btn--ghost btn--paste" id="btn-paste-play">لصق رابط</button>
           </div>
-          <p class="search-hint">تقدر تبحث مباشرة بالاسم، أو تنسخ أي رابط من تطبيق اليوتيوب وتضغط "لصق رابط".</p>
+          <p class="search-hint">ابحث بالاسم مباشرة، أو انسخ أي رابط من تطبيق اليوتيوب واضغط "لصق رابط" للتشغيل الفوري.</p>
         </form>
       </section>
 
@@ -85,6 +85,7 @@
           </div>
         </div>
 
+        <!-- Primary Transport Row -->
         <div class="deck-transport">
           <button type="button" class="btn btn--sm" id="r-prev" aria-label="السابق">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"></path></svg>
@@ -104,13 +105,34 @@
           </button>
         </div>
 
-        <div class="deck-extras">
-          <div class="volume-wrap">
-            <button type="button" class="btn btn--sm btn--ghost" id="r-mute">كتم</button>
+        <!-- Volume Control Row (Up / Down / Mute / Slider) -->
+        <div class="deck-volume-row">
+          <button type="button" class="btn btn--sm" id="r-vol-down" aria-label="خفض الصوت">ارخي -</button>
+          <button type="button" class="btn btn--sm btn--ghost" id="r-mute">كتم</button>
+          <div class="volume-slider-box">
             <label class="sr-only" for="volume-slider">مستوى الصوت</label>
             <input type="range" id="volume-slider" class="range-input" min="0" max="100" value="100" step="5">
           </div>
-          <button type="button" class="btn btn--sm btn--ghost num" id="r-rate">1x</button>
+          <span class="vol-readout num" id="r-vol-pct">100%</span>
+          <button type="button" class="btn btn--sm" id="r-vol-up" aria-label="رفع الصوت">علي +</button>
+        </div>
+
+        <!-- Screen, Captions, Quality, Speed, QR Controls -->
+        <div class="deck-tools-grid">
+          <button type="button" class="btn btn--sm" id="r-cinema">فل كامل للشاشة</button>
+          <button type="button" class="btn btn--sm btn--ghost" id="r-captions">الترجمة: إيقاف</button>
+          <label class="quality-select-wrap">
+            <span class="sr-only">جودة الفيديو</span>
+            <select id="r-quality" class="select-input" aria-label="جودة الفيديو">
+              <option value="auto">الجودة: تلقائي</option>
+              <option value="hd1080">الجودة: 1080p</option>
+              <option value="hd720">الجودة: 720p</option>
+              <option value="large">الجودة: 480p</option>
+              <option value="medium">الجودة: 360p</option>
+              <option value="small">الجودة: 240p</option>
+            </select>
+          </label>
+          <button type="button" class="btn btn--sm btn--ghost num" id="r-rate">السرعة: 1x</button>
           <button type="button" class="btn btn--sm btn--ghost" id="r-toggle-qr">الباركود</button>
         </div>
       </section>
@@ -119,7 +141,7 @@
       <nav class="tabs" role="tablist" aria-label="أقسام الريموت">
         <button type="button" class="tab-btn" role="tab" id="tab-search" aria-selected="true" data-tab="search">نتائج البحث</button>
         <button type="button" class="tab-btn" role="tab" id="tab-queue" aria-selected="false" data-tab="queue">القائمة (<span class="num" id="queue-count">0</span>)</button>
-        <button type="button" class="tab-btn" role="tab" id="tab-history" aria-selected="false" data-tab="history">السجل</button>
+        <button type="button" class="tab-btn" role="tab" id="tab-history" aria-selected="false" data-tab="history">السجل (<span class="num" id="history-count">0</span>)</button>
       </nav>
 
       <!-- Tab Panels -->
@@ -152,7 +174,7 @@
 
       <section id="panel-history" class="is-hidden" role="tabpanel" aria-labelledby="tab-history">
         <div class="queue-toolbar is-hidden" id="history-toolbar">
-          <span>آخر الفيديوهات اللي شغلتها من جوالك</span>
+          <span>آخر الفيديوهات اللي شغلتها على السيارة</span>
           <button type="button" class="btn btn--sm btn--ghost" id="btn-clear-history">مسح السجل</button>
         </div>
         <div class="empty-state" id="history-empty">
@@ -165,7 +187,7 @@
 
   <div class="remote-toast is-hidden" id="remote-toast" role="status" aria-live="polite"></div>
 
-  <script src="./sync.js?v=3"></script>
-  <script src="./remote.js?v=3"></script>
+  <script src="./sync.js?v=4"></script>
+  <script src="./remote.js?v=4"></script>
 </body>
 </html>
