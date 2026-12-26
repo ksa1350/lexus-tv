@@ -133,7 +133,7 @@
   }
 
   function enterFullscreen() {
-    var el = document.documentElement;
+    var el = stage || document.documentElement;
     var fn = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen;
     if (fn) {
       try {
@@ -634,6 +634,12 @@
     userInteracted = true;
     if (!unmuteOverlay.classList.contains('is-hidden')) {
       unlockAudio();
+    } else if (player && playerReady && state.current && !state.playing) {
+      try {
+        player.unMute();
+        player.playVideo();
+        state.muted = false;
+      } catch (e) {}
     }
     if (!isFullscreenActive()) {
       enterFullscreen();
@@ -718,8 +724,18 @@
     toggleFullscreen();
   });
 
-  document.addEventListener('fullscreenchange', updateFullscreenLabel);
-  document.addEventListener('webkitfullscreenchange', updateFullscreenLabel);
+  document.addEventListener('fullscreenchange', function () {
+    updateFullscreenLabel();
+    if (player && playerReady && state.current && state.playing) {
+      try { player.playVideo(); } catch (e) {}
+    }
+  });
+  document.addEventListener('webkitfullscreenchange', function () {
+    updateFullscreenLabel();
+    if (player && playerReady && state.current && state.playing) {
+      try { player.playVideo(); } catch (e) {}
+    }
+  });
 
   btnPlayPause.addEventListener('click', function () {
     userInteracted = true;
