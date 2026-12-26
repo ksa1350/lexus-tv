@@ -12,6 +12,7 @@
   }
 
   var stage = document.getElementById('tv-stage');
+  var clickLayer = document.getElementById('tv-click-layer');
   var qrOverlay = document.getElementById('tv-qr-overlay');
   var qrContainer = document.getElementById('qr-container');
   var roomCodeEl = document.getElementById('tv-room-code');
@@ -28,6 +29,7 @@
   var btnShowQr = document.getElementById('btn-show-qr');
   var btnCloseQr = document.getElementById('btn-close-qr');
   var btnNewCode = document.getElementById('btn-new-code');
+  var btnPairFullscreen = document.getElementById('btn-pair-fullscreen');
   var btnFullscreen = document.getElementById('btn-fullscreen');
   var btnPlayPause = document.getElementById('btn-play-pause');
   var iconPlay = document.getElementById('icon-play');
@@ -43,6 +45,7 @@
 
   var roomCode = getOrCreateRoom();
   var sync = null;
+  var ytApiReady = !!(window.YT && window.YT.Player);
   var player = null;
   var playerReady = false;
   var pendingLoad = null;
@@ -51,11 +54,12 @@
   var hudTimer = null;
   var toastTimer = null;
   var autoplayCheckTimer = null;
+  var clickTimer = null;
 
   var state = {
-    current: null,       // { videoId, title, channel, thumbnail, duration }
-    queue: [],           // array of video items
-    history: [],         // played items for Prev button
+    current: null,
+    queue: [],
+    history: [],
     playing: false,
     buffering: false,
     currentTime: 0,
@@ -119,6 +123,56 @@
     hudConn.dataset.state = st || '';
   }
 
+  function isFullscreenActive() {
+    return !!(
+      document.fullscreenElement ||
+      document.webkitFullscreenElement ||
+      document.mozFullScreenElement ||
+      document.msFullscreenElement
+    );
+  }
+
+  function enterFullscreen() {
+    var el = document.documentElement;
+    var fn = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen;
+    if (fn) {
+      try {
+        var res = fn.call(el);
+        if (res && typeof res.catch === 'function') {
+          res.catch(function () {});
+        }
+      } catch (e) {}
+    }
+  }
+
+  function exitFullscreen() {
+    var fn = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
+    if (fn) {
+      try {
+        var res = fn.call(document);
+        if (res && typeof res.catch === 'function') {
+          res.catch(function () {});
+        }
+      } catch (e) {}
+    }
+  }
+
+  function toggleFullscreen() {
+    if (isFullscreenActive()) {
+      exitFullscreen();
+    } else {
+      enterFullscreen();
+    }
+  }
+
+  function updateFullscreenLabel() {
+    var fs = isFullscreenActive();
+    var text = fs ? 'تصغير الشاشة' : 'ملء الشاشة';
+    var span = btnFullscreen.querySelector('span');
+    if (span) span.textContent = text;
+    if (btnPairFullscreen) btnPairFullscreen.textContent = text;
+  }
+
   function setQrVisible(visible) {
     state.qrVisible = !!visible;
     if (state.qrVisible) {
@@ -141,7 +195,7 @@
     if (state.playing && !state.qrVisible) {
       hudTimer = setTimeout(function () {
         stage.classList.add('is-hud-hidden');
-      }, 4500);
+      }, 4000);
     }
   }
 
@@ -149,6 +203,7 @@
     if (state.current) {
       hudTop.classList.remove('is-hidden');
       hudBottom.classList.remove('is-hidden');
+      clickLayer.classList.remove('is-hidden');
       nowTitleEl.textContent = state.current.title || 'فيديو يوتيوب';
     }
     if (state.playing) {
@@ -184,61 +239,11 @@
     });
   }
 
-  function playItem(item, pushHistory) {
-    if (!item || !item.videoId) return;
-    if (pushHistory !== false && state.current && state.current.videoId !== item.videoId) {
-      state.history.push(state.current);
-      if (state.history.length > 30) state.history.shift();
-    }
-
-    state.current = {
-      videoId: item.videoId,
-      title: item.title || 'جاري التحميل...',
-      channel: item.channel || 'YouTube',
-      duration: item.duration || 0,
-      thumbnail: item.thumbnail || LexusSync.videoThumbnail(item.videoId)
-    };
-    state.currentTime = 0;
-    state.duration = item.duration || 0;
-
-    setQrVisible(false);
-    updateHudUI();
-    revealHud();
-
-    if (!item.title || item.title === 'فيديو يوتيوب' || item.title === 'جاري التحميل...') {
-      LexusSync.fetchVideoMeta(item.videoId).then(function (meta) {
-        if (state.current && state.current.videoId === item.videoId) {
-          state.current.title = meta.title;
-          state.current.channel = meta.channel;
-          updateHudUI();
-          broadcastState();
-        }
-      });
-    }
-
-    if (!playerReady || !player) {
-      pendingLoad = state.current;
-      broadcastState();
-      return;
-    }
-
-    try {
-      player.loadVideoById({ videoId: item.videoId, startSeconds: 0 });
-      if (!userInteracted) {
-        checkAutoplayAudioBlock();
-      }
-    } catch (e) {
-      showToast('تعذر تشغيل الفيديو');
-    }
-    broadcastState();
-  }
-
   function checkAutoplayAudioBlock() {
     clearTimeout(autoplayCheckTimer);
     autoplayCheckTimer = setTimeout(function () {
       if (!player || !playerReady || !state.current) return;
       var st = typeof player.getPlayerState === 'function' ? player.getPlayerState() : -1;
-      // -1 unstarted, 2 paused, 5 cued => browser likely blocked unmuted autoplay
       if (st === -1 || st === 2 || st === 5) {
         try {
           player.mute();
@@ -249,7 +254,166 @@
           broadcastState();
         } catch (e) {}
       }
-    }, 1700);
+    }, 1500);
+  }
+
+  function createYouTubePlayer(initialVideoId, initialListId) {
+    if (!ytApiReady || !window.YT || !window.YT.Player) return;
+
+    var playerVars = {
+      autoplay: 1,
+      controls: 0,
+      rel: 0,
+      modestbranding: 1,
+      playsinline: 1,
+      iv_load_policy: 3,
+      fs: 0,
+      enablejsapi: 1
+    };
+
+    if (window.location.origin && window.location.origin.indexOf('http') === 0) {
+      playerVars.origin = window.location.origin;
+    }
+    if (initialListId && !initialVideoId) {
+      playerVars.listType = 'playlist';
+      playerVars.list = initialListId;
+    }
+
+    var config = {
+      width: '100%',
+      height: '100%',
+      playerVars: playerVars,
+      events: {
+        onReady: function (ev) {
+          playerReady = true;
+          try {
+            if (pendingLoad && pendingLoad.videoId && pendingLoad.videoId !== initialVideoId) {
+              var toPlay = pendingLoad;
+              pendingLoad = null;
+              ev.target.loadVideoById({ videoId: toPlay.videoId, startSeconds: 0 });
+            } else {
+              pendingLoad = null;
+              ev.target.playVideo();
+            }
+          } catch (e) {}
+          if (!userInteracted) {
+            checkAutoplayAudioBlock();
+          }
+        },
+        onStateChange: function (e) {
+          var YTState = window.YT.PlayerState;
+          if (e.data === YTState.PLAYING) {
+            clearTimeout(autoplayCheckTimer);
+            state.playing = true;
+            state.buffering = false;
+            try {
+              var vdata = player.getVideoData();
+              if (vdata && vdata.title && state.current) {
+                state.current.title = vdata.title;
+                if (vdata.author) state.current.channel = vdata.author;
+              }
+              state.duration = player.getDuration() || state.duration;
+              state.muted = player.isMuted();
+              state.volume = player.getVolume();
+            } catch (err) {}
+            revealHud();
+          } else if (e.data === YTState.PAUSED) {
+            state.playing = false;
+            state.buffering = false;
+            revealHud();
+          } else if (e.data === YTState.BUFFERING) {
+            state.buffering = true;
+          } else if (e.data === YTState.ENDED) {
+            state.playing = false;
+            state.buffering = false;
+            if (state.queue.length > 0) {
+              playNext();
+            } else {
+              revealHud();
+            }
+          }
+          updateHudUI();
+          broadcastState();
+        },
+        onError: function () {
+          showToast('هذا الفيديو يمنع التشغيل المضمّن — جرّب فيديو آخر');
+          if (state.queue.length > 0) {
+            setTimeout(playNext, 1600);
+          }
+        }
+      }
+    };
+
+    if (initialVideoId) {
+      config.videoId = initialVideoId;
+    }
+
+    player = new window.YT.Player('yt-player', config);
+  }
+
+  function playItem(item, pushHistory) {
+    if (!item || (!item.videoId && !item.listId)) return;
+
+    if (pushHistory !== false && state.current && item.videoId && state.current.videoId !== item.videoId) {
+      state.history.push(state.current);
+      if (state.history.length > 30) state.history.shift();
+    }
+
+    state.current = {
+      videoId: item.videoId || '',
+      listId: item.listId || null,
+      title: item.title || 'جاري التحميل…',
+      channel: item.channel || 'YouTube',
+      duration: item.duration || 0,
+      thumbnail: item.videoId ? (item.thumbnail || LexusSync.videoThumbnail(item.videoId)) : ''
+    };
+    state.currentTime = 0;
+    state.duration = item.duration || 0;
+
+    setQrVisible(false);
+    updateHudUI();
+    revealHud();
+
+    if (item.videoId && (!item.title || item.title === 'فيديو يوتيوب' || item.title === 'جاري التحميل…')) {
+      LexusSync.fetchVideoMeta(item.videoId).then(function (meta) {
+        if (state.current && state.current.videoId === item.videoId) {
+          state.current.title = meta.title;
+          state.current.channel = meta.channel;
+          updateHudUI();
+          broadcastState();
+        }
+      });
+    }
+
+    if (!player) {
+      if (ytApiReady) {
+        createYouTubePlayer(item.videoId, item.listId);
+      } else {
+        pendingLoad = state.current;
+      }
+      broadcastState();
+      return;
+    }
+
+    if (!playerReady) {
+      pendingLoad = state.current;
+      broadcastState();
+      return;
+    }
+
+    try {
+      if (item.videoId) {
+        player.loadVideoById({ videoId: item.videoId, startSeconds: 0 });
+      } else if (item.listId) {
+        player.loadPlaylist({ list: item.listId, listType: 'playlist' });
+      }
+      if (!userInteracted) {
+        checkAutoplayAudioBlock();
+      }
+    } catch (e) {
+      showToast('تعذر تشغيل الفيديو');
+    }
+    broadcastState();
   }
 
   function unlockAudio() {
@@ -305,12 +469,8 @@
         broadcastState();
         break;
       case 'play_video':
-        if (d.videoId) {
+        if (d.videoId || d.listId) {
           playItem(d, true);
-        } else if (d.listId && player && playerReady) {
-          setQrVisible(false);
-          player.loadPlaylist({ list: d.listId, listType: 'playlist' });
-          showToast('تم تشغيل قائمة التشغيل');
         }
         break;
       case 'queue_add':
@@ -422,7 +582,7 @@
   function initSync() {
     if (sync) sync.destroy();
     remoteConnected = false;
-    setStatusText('جاري تجهيز الاتصال...', 'connecting');
+    setStatusText('جاري تجهيز الاتصال…', 'connecting');
 
     sync = LexusSync.createSyncChannel({
       room: roomCode,
@@ -432,11 +592,11 @@
           if (remoteConnected) {
             setStatusText('الجوال متصل بنجاح', 'connected');
           } else {
-            setStatusText('جاهز — امسح الباركود من جوالك', '');
+            setStatusText('جاهز، امسح الباركود من جوالك', '');
           }
           broadcastState();
         } else if (st === 'reconnecting') {
-          setStatusText('إعادة الاتصال بالشبكة...', 'error');
+          setStatusText('إعادة الاتصال بالشبكة…', 'error');
         }
       },
       onMessage: handleRemoteMessage
@@ -445,71 +605,10 @@
 
   // YouTube IFrame API Ready Callback
   window.onYouTubeIframeAPIReady = function () {
-    player = new window.YT.Player('yt-player', {
-      width: '100%',
-      height: '100%',
-      playerVars: {
-        autoplay: 1,
-        controls: 0,
-        rel: 0,
-        modestbranding: 1,
-        playsinline: 1,
-        iv_load_policy: 3,
-        fs: 0,
-        origin: window.location.origin
-      },
-      events: {
-        onReady: function () {
-          playerReady = true;
-          if (pendingLoad) {
-            var toPlay = pendingLoad;
-            pendingLoad = null;
-            playItem(toPlay, false);
-          }
-        },
-        onStateChange: function (e) {
-          var YTState = window.YT.PlayerState;
-          if (e.data === YTState.PLAYING) {
-            clearTimeout(autoplayCheckTimer);
-            state.playing = true;
-            state.buffering = false;
-            try {
-              var vdata = player.getVideoData();
-              if (vdata && vdata.title && state.current) {
-                state.current.title = vdata.title;
-                if (vdata.author) state.current.channel = vdata.author;
-              }
-              state.duration = player.getDuration() || state.duration;
-              state.muted = player.isMuted();
-              state.volume = player.getVolume();
-            } catch (err) {}
-            revealHud();
-          } else if (e.data === YTState.PAUSED) {
-            state.playing = false;
-            state.buffering = false;
-            revealHud();
-          } else if (e.data === YTState.BUFFERING) {
-            state.buffering = true;
-          } else if (e.data === YTState.ENDED) {
-            state.playing = false;
-            state.buffering = false;
-            if (state.queue.length > 0) {
-              playNext();
-            } else {
-              revealHud();
-            }
-          }
-          updateHudUI();
-          broadcastState();
-        },
-        onError: function () {
-          showToast('هذا الفيديو يمنع التشغيل المضمّن — جرّب فيديو آخر');
-          if (state.queue.length > 0) {
-            setTimeout(playNext, 1600);
-          }
-        }
-      }
-    });
+    ytApiReady = true;
+    if (pendingLoad && !player) {
+      createYouTubePlayer(pendingLoad.videoId, pendingLoad.listId);
+    }
   };
 
   // Periodic time update & remote sync
@@ -530,9 +629,61 @@
     }
   }, 2000);
 
-  // Lexus Mouse & Keyboard Controls
-  btnUnlockAudio.addEventListener('click', unlockAudio);
-  unmuteOverlay.addEventListener('click', unlockAudio);
+  // Single-click / Double-click Fullscreen on the video area
+  clickLayer.addEventListener('click', function () {
+    userInteracted = true;
+    if (!unmuteOverlay.classList.contains('is-hidden')) {
+      unlockAudio();
+    }
+    if (!isFullscreenActive()) {
+      enterFullscreen();
+      revealHud();
+      showToast('تم تفعيل ملء الشاشة');
+      return;
+    }
+    // Already in fullscreen: wait briefly to distinguish single vs double click
+    if (clickTimer) {
+      clearTimeout(clickTimer);
+      clickTimer = null;
+      exitFullscreen();
+    } else {
+      clickTimer = setTimeout(function () {
+        clickTimer = null;
+        if (stage.classList.contains('is-hud-hidden')) {
+          revealHud();
+        } else {
+          stage.classList.add('is-hud-hidden');
+        }
+      }, 260);
+    }
+  });
+
+  clickLayer.addEventListener('dblclick', function (e) {
+    e.preventDefault();
+    userInteracted = true;
+    if (clickTimer) {
+      clearTimeout(clickTimer);
+      clickTimer = null;
+    }
+    toggleFullscreen();
+  });
+
+  // Double-click on QR screen also enters/exits fullscreen
+  qrOverlay.addEventListener('dblclick', function (e) {
+    if (e.target.closest('button, a')) return;
+    userInteracted = true;
+    toggleFullscreen();
+  });
+
+  // Unlock Audio & Fullscreen on button click
+  btnUnlockAudio.addEventListener('click', function () {
+    unlockAudio();
+    if (!isFullscreenActive()) enterFullscreen();
+  });
+  unmuteOverlay.addEventListener('click', function () {
+    unlockAudio();
+    if (!isFullscreenActive()) enterFullscreen();
+  });
 
   btnShowQr.addEventListener('click', function () {
     userInteracted = true;
@@ -555,14 +706,20 @@
     showToast('تم إنشاء رمز ربط جديد');
   });
 
+  if (btnPairFullscreen) {
+    btnPairFullscreen.addEventListener('click', function () {
+      userInteracted = true;
+      toggleFullscreen();
+    });
+  }
+
   btnFullscreen.addEventListener('click', function () {
     userInteracted = true;
-    if (!document.fullscreenElement) {
-      if (stage.requestFullscreen) stage.requestFullscreen().catch(function () {});
-    } else if (document.exitFullscreen) {
-      document.exitFullscreen().catch(function () {});
-    }
+    toggleFullscreen();
   });
+
+  document.addEventListener('fullscreenchange', updateFullscreenLabel);
+  document.addEventListener('webkitfullscreenchange', updateFullscreenLabel);
 
   btnPlayPause.addEventListener('click', function () {
     userInteracted = true;
@@ -624,6 +781,10 @@
       unlockAudio();
       return;
     }
+    if (e.key === 'f' || e.key === 'F') {
+      toggleFullscreen();
+      return;
+    }
     if (e.key === ' ' && document.activeElement === document.body) {
       e.preventDefault();
       if (player && playerReady) {
@@ -638,5 +799,6 @@
   });
 
   renderQR();
+  updateFullscreenLabel();
   initSync();
 })();

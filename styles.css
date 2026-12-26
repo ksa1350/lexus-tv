@@ -178,6 +178,14 @@
   border: 0;
 }
 
+.tv-click-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  background-color: transparent;
+  cursor: pointer;
+}
+
 /* Pairing / QR Overlay */
 .tv-overlay {
   position: absolute;

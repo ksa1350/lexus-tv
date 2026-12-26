@@ -8,8 +8,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./tokens.css">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./tokens.css?v=2">
+  <link rel="stylesheet" href="./styles.css?v=2">
 </head>
 <body class="tv-body">
   <main class="tv-stage" id="tv-stage">
@@ -17,6 +17,9 @@
     <div class="tv-player-wrap">
       <div id="yt-player"></div>
     </div>
+
+    <!-- Transparent Tap/Click Layer for One-Click / Double-Click Fullscreen -->
+    <div class="tv-click-layer is-hidden" id="tv-click-layer" aria-label="اضغط على الشاشة لملء الشاشة"></div>
 
     <!-- Top Cockpit HUD (shown when video is loaded) -->
     <header class="tv-hud-top is-hidden" id="tv-hud-top">
@@ -36,7 +39,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <path d="M8 3H3v5M21 8V3h-5M3 16v5h5M16 21h5v-5"></path>
           </svg>
-          ملء الشاشة
+          <span>ملء الشاشة</span>
         </button>
       </div>
     </header>
@@ -126,6 +129,7 @@
             <span class="tv-conn-text" id="tv-pair-status" data-state="connecting">جاري تجهيز الاتصال…</span>
             <div class="tv-pair-actions">
               <button type="button" class="btn btn--primary is-hidden" id="btn-close-qr">رجوع للفيديو</button>
+              <button type="button" class="btn" id="btn-pair-fullscreen">ملء الشاشة</button>
               <button type="button" class="btn btn--ghost" id="btn-new-code">رمز جديد</button>
               <a class="btn btn--ghost" id="link-open-remote" href="./remote.html">وضع ريموت الجوال</a>
             </div>
@@ -138,9 +142,9 @@
     <div class="tv-toast is-hidden" id="tv-toast" role="status" aria-live="polite"></div>
   </main>
 
-  <script src="./qr-lib.js"></script>
-  <script src="./sync.js"></script>
-  <script src="./tv.js"></script>
+  <script src="./qr-lib.js?v=2"></script>
+  <script src="./sync.js?v=2"></script>
+  <script src="./tv.js?v=2"></script>
   <script src="https://www.youtube.com/iframe_api" async></script>
 </body>
 </html>
