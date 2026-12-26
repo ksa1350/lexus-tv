@@ -1,0 +1,548 @@
+(function () {
+  'use strict';
+
+  var ROOM_KEY = 'lexus_remote_room_v1';
+  var HISTORY_KEY = 'lexus_remote_history_v1';
+  var RATES = [1, 1.25, 1.5, 2, 0.75];
+
+  var statusEl = document.getElementById('remote-status');
+  var headerRoomCode = document.getElementById('header-room-code');
+  var btnChangeRoom = document.getElementById('btn-change-room');
+  var joinPanel = document.getElementById('join-panel');
+  var joinForm = document.getElementById('join-form');
+  var joinCodeInput = document.getElementById('join-code-input');
+  var remoteMain = document.getElementById('remote-main');
+
+  var searchForm = document.getElementById('search-form');
+  var searchInput = document.getElementById('search-input');
+  var btnPastePlay = document.getElementById('btn-paste-play');
+
+  var deckThumb = document.getElementById('deck-thumb');
+  var deckThumbEmpty = document.getElementById('deck-thumb-empty');
+  var deckTitle = document.getElementById('deck-title');
+  var deckChannel = document.getElementById('deck-channel');
+  var seekSlider = document.getElementById('seek-slider');
+  var timeCurrent = document.getElementById('time-current');
+  var timeTotal = document.getElementById('time-total');
+
+  var rPrev = document.getElementById('r-prev');
+  var rBack10 = document.getElementById('r-back10');
+  var rPlayPause = document.getElementById('r-playpause');
+  var rIconPlay = document.getElementById('r-icon-play');
+  var rIconPause = document.getElementById('r-icon-pause');
+  var rFwd10 = document.getElementById('r-fwd10');
+  var rNext = document.getElementById('r-next');
+  var rMute = document.getElementById('r-mute');
+  var volumeSlider = document.getElementById('volume-slider');
+  var rRate = document.getElementById('r-rate');
+  var rToggleQr = document.getElementById('r-toggle-qr');
+
+  var tabButtons = document.querySelectorAll('.tab-btn');
+  var queueCountEl = document.getElementById('queue-count');
+
+  var panelSearch = document.getElementById('panel-search');
+  var searchEmpty = document.getElementById('search-empty');
+  var searchLoading = document.getElementById('search-loading');
+  var searchError = document.getElementById('search-error');
+  var searchResults = document.getElementById('search-results');
+
+  var panelQueue = document.getElementById('panel-queue');
+  var queueToolbar = document.getElementById('queue-toolbar');
+  var queueEmpty = document.getElementById('queue-empty');
+  var queueList = document.getElementById('queue-list');
+  var btnClearQueue = document.getElementById('btn-clear-queue');
+
+  var panelHistory = document.getElementById('panel-history');
+  var historyToolbar = document.getElementById('history-toolbar');
+  var historyEmpty = document.getElementById('history-empty');
+  var historyList = document.getElementById('history-list');
+  var btnClearHistory = document.getElementById('btn-clear-history');
+
+  var toastEl = document.getElementById('remote-toast');
+
+  var sync = null;
+  var roomCode = '';
+  var tvAlive = false;
+  var isDraggingSeek = false;
+  var volDebounce = null;
+  var toastTimer = null;
+
+  var tvState = {
+    current: null,
+    queue: [],
+    playing: false,
+    currentTime: 0,
+    duration: 0,
+    volume: 100,
+    muted: false,
+    rate: 1
+  };
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.remove('is-hidden');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toastEl.classList.add('is-hidden');
+    }, 2200);
+  }
+
+  function setStatus(text, st) {
+    statusEl.textContent = text;
+    statusEl.dataset.state = st || '';
+  }
+
+  function loadHistory() {
+    try {
+      var raw = localStorage.getItem(HISTORY_KEY);
+      var arr = JSON.parse(raw || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveHistoryItem(item) {
+    if (!item || !item.videoId) return;
+    var list = loadHistory().filter(function (x) { return x.videoId !== item.videoId; });
+    list.unshift({
+      videoId: item.videoId,
+      title: item.title || 'فيديو يوتيوب',
+      channel: item.channel || 'YouTube',
+      duration: item.duration || 0,
+      thumbnail: item.thumbnail || LexusSync.videoThumbnail(item.videoId)
+    });
+    if (list.length > 25) list = list.slice(0, 25);
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list)); } catch (e) {}
+    renderHistory();
+  }
+
+  function sendPlay(item) {
+    if (!sync) {
+      showToast('اربط برمز شاشة السيارة أولاً');
+      return;
+    }
+    sync.send('play_video', item);
+    saveHistoryItem(item);
+    showToast('تم إرسال الفيديو لشاشة السيارة');
+  }
+
+  function sendQueueAdd(item) {
+    if (!sync) {
+      showToast('اربط برمز شاشة السيارة أولاً');
+      return;
+    }
+    sync.send('queue_add', item);
+    showToast('أُضيف لقائمة التشغيل');
+  }
+
+  function renderDeck() {
+    if (tvState.current) {
+      deckThumb.src = tvState.current.thumbnail || LexusSync.videoThumbnail(tvState.current.videoId);
+      deckThumb.classList.remove('is-hidden');
+      deckThumbEmpty.classList.add('is-hidden');
+      deckTitle.textContent = tvState.current.title || 'فيديو يوتيوب';
+      deckChannel.textContent = tvState.current.channel || 'YouTube';
+    } else {
+      deckThumb.classList.add('is-hidden');
+      deckThumbEmpty.classList.remove('is-hidden');
+      deckTitle.textContent = 'لا يوجد فيديو يعمل حالياً';
+      deckChannel.textContent = 'ابحث أو الصق رابط عشان يشتغل على شاشة السيارة';
+    }
+
+    if (tvState.playing) {
+      rIconPlay.classList.add('is-hidden');
+      rIconPause.classList.remove('is-hidden');
+    } else {
+      rIconPlay.classList.remove('is-hidden');
+      rIconPause.classList.add('is-hidden');
+    }
+
+    rMute.textContent = tvState.muted ? 'تشغيل الصوت' : 'كتم';
+    volumeSlider.value = String(tvState.volume);
+    rRate.textContent = (tvState.rate || 1) + 'x';
+
+    var dur = tvState.duration || 0;
+    var cur = tvState.currentTime || 0;
+    seekSlider.disabled = !tvState.current || dur <= 0;
+    if (!isDraggingSeek) {
+      seekSlider.max = String(Math.max(1, Math.floor(dur)));
+      seekSlider.value = String(Math.floor(cur));
+      timeCurrent.textContent = LexusSync.formatTime(cur);
+    }
+    timeTotal.textContent = LexusSync.formatTime(dur);
+  }
+
+  function createVideoListItem(item, actions) {
+    var li = document.createElement('li');
+    li.className = 'video-item';
+
+    var thumbWrap = document.createElement('div');
+    thumbWrap.className = 'video-thumb-wrap';
+    var img = document.createElement('img');
+    img.src = item.thumbnail || LexusSync.videoThumbnail(item.videoId);
+    img.alt = '';
+    img.loading = 'lazy';
+    thumbWrap.appendChild(img);
+
+    if (item.duration && item.duration > 0) {
+      var durSpan = document.createElement('span');
+      durSpan.className = 'video-dur';
+      durSpan.textContent = LexusSync.formatTime(item.duration);
+      thumbWrap.appendChild(durSpan);
+    }
+
+    var meta = document.createElement('div');
+    meta.className = 'video-meta';
+
+    var title = document.createElement('p');
+    title.className = 'video-title';
+    title.textContent = item.title || 'فيديو يوتيوب';
+
+    var ch = document.createElement('p');
+    ch.className = 'video-channel';
+    ch.textContent = item.channel || 'YouTube';
+
+    var actRow = document.createElement('div');
+    actRow.className = 'video-actions';
+
+    for (var i = 0; i < actions.length; i++) {
+      var act = actions[i];
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn--sm ' + (act.cls || '');
+      btn.textContent = act.label;
+      btn.addEventListener('click', act.onClick);
+      actRow.appendChild(btn);
+    }
+
+    meta.appendChild(title);
+    meta.appendChild(ch);
+    meta.appendChild(actRow);
+
+    li.appendChild(thumbWrap);
+    li.appendChild(meta);
+    return li;
+  }
+
+  function renderQueue() {
+    var q = tvState.queue || [];
+    queueCountEl.textContent = String(q.length);
+    queueList.innerHTML = '';
+
+    if (q.length === 0) {
+      queueToolbar.classList.add('is-hidden');
+      queueEmpty.classList.remove('is-hidden');
+      return;
+    }
+
+    queueToolbar.classList.remove('is-hidden');
+    queueEmpty.classList.add('is-hidden');
+
+    q.forEach(function (item, idx) {
+      var li = createVideoListItem(item, [
+        {
+          label: 'تشغيل الآن',
+          cls: 'btn--primary',
+          onClick: function () {
+            if (sync) sync.send('queue_play_index', { index: idx });
+          }
+        },
+        {
+          label: 'حذف',
+          cls: 'btn--ghost',
+          onClick: function () {
+            if (sync) sync.send('queue_remove', { index: idx });
+          }
+        }
+      ]);
+      queueList.appendChild(li);
+    });
+  }
+
+  function renderHistory() {
+    var list = loadHistory();
+    historyList.innerHTML = '';
+    if (list.length === 0) {
+      historyToolbar.classList.add('is-hidden');
+      historyEmpty.classList.remove('is-hidden');
+      return;
+    }
+    historyToolbar.classList.remove('is-hidden');
+    historyEmpty.classList.add('is-hidden');
+
+    list.forEach(function (item) {
+      var li = createVideoListItem(item, [
+        {
+          label: 'تشغيل الآن',
+          cls: 'btn--primary',
+          onClick: function () { sendPlay(item); }
+        },
+        {
+          label: '+ قائمة',
+          cls: 'btn--ghost',
+          onClick: function () { sendQueueAdd(item); }
+        }
+      ]);
+      historyList.appendChild(li);
+    });
+  }
+
+  function switchTab(name) {
+    tabButtons.forEach(function (btn) {
+      btn.setAttribute('aria-selected', btn.dataset.tab === name ? 'true' : 'false');
+    });
+    panelSearch.classList.toggle('is-hidden', name !== 'search');
+    panelQueue.classList.toggle('is-hidden', name !== 'queue');
+    panelHistory.classList.toggle('is-hidden', name !== 'history');
+  }
+
+  async function handleSearchOrUrl(rawValue) {
+    var val = String(rawValue || '').trim();
+    if (!val) return;
+    switchTab('search');
+
+    var parsed = LexusSync.parseYouTubeInput(val);
+    if (parsed) {
+      searchEmpty.classList.add('is-hidden');
+      searchError.classList.add('is-hidden');
+      searchLoading.classList.remove('is-hidden');
+      searchResults.innerHTML = '';
+
+      if (parsed.videoId) {
+        var meta = await LexusSync.fetchVideoMeta(parsed.videoId);
+        searchLoading.classList.add('is-hidden');
+        sendPlay(meta);
+        var li = createVideoListItem(meta, [
+          { label: 'تشغيل مرة ثانية', cls: 'btn--primary', onClick: function () { sendPlay(meta); } },
+          { label: '+ قائمة', cls: 'btn--ghost', onClick: function () { sendQueueAdd(meta); } }
+        ]);
+        searchResults.appendChild(li);
+        searchInput.value = '';
+      } else if (parsed.listId) {
+        searchLoading.classList.add('is-hidden');
+        if (sync) sync.send('play_video', { listId: parsed.listId });
+        showToast('تم إرسال قائمة التشغيل للسيارة');
+        searchInput.value = '';
+      }
+      return;
+    }
+
+    // Text Search via Piped API
+    searchEmpty.classList.add('is-hidden');
+    searchError.classList.add('is-hidden');
+    searchResults.innerHTML = '';
+    searchLoading.classList.remove('is-hidden');
+
+    try {
+      var items = await LexusSync.searchYouTube(val);
+      searchLoading.classList.add('is-hidden');
+      if (!items.length) {
+        searchEmpty.classList.remove('is-hidden');
+        searchEmpty.querySelector('p').textContent = 'ما لقينا نتائج لهذا البحث. جرّب كلمات ثانية أو الصق رابط الفيديو.';
+        return;
+      }
+      items.slice(0, 15).forEach(function (item) {
+        var li = createVideoListItem(item, [
+          {
+            label: 'تشغيل الآن',
+            cls: 'btn--primary',
+            onClick: function () { sendPlay(item); }
+          },
+          {
+            label: '+ قائمة',
+            cls: 'btn--ghost',
+            onClick: function () { sendQueueAdd(item); }
+          }
+        ]);
+        searchResults.appendChild(li);
+      });
+    } catch (err) {
+      searchLoading.classList.add('is-hidden');
+      searchError.classList.remove('is-hidden');
+    }
+  }
+
+  function connectRoom(code) {
+    var clean = LexusSync.normalizeRoomCode(code);
+    if (!clean || clean.length < 4) return;
+    roomCode = clean;
+    try { localStorage.setItem(ROOM_KEY, roomCode); } catch (e) {}
+
+    var url = new URL(window.location.href);
+    url.searchParams.set('room', roomCode);
+    window.history.replaceState({}, '', url.toString());
+
+    headerRoomCode.textContent = LexusSync.formatRoomCode(roomCode);
+    joinPanel.classList.add('is-hidden');
+    remoteMain.classList.remove('is-hidden');
+
+    if (sync) sync.destroy();
+    tvAlive = false;
+    setStatus('جاري الاتصال بشاشة السيارة...', 'connecting');
+
+    sync = LexusSync.createSyncChannel({
+      room: roomCode,
+      role: 'remote',
+      onStatus: function (st) {
+        if (st === 'open') {
+          sync.send('remote_hello', {});
+          if (!tvAlive) {
+            setStatus('بانتظار فتح شاشة السيارة...', '');
+          }
+        } else if (st === 'reconnecting' || st === 'error') {
+          setStatus('انقطع الاتصال — جاري المحاولة...', 'error');
+        }
+      },
+      onMessage: function (msg) {
+        if (msg.role === 'tv' && msg.type === 'tv_state') {
+          tvAlive = true;
+          setStatus('متصل بشاشة السيارة', 'connected');
+          var d = msg.data || {};
+          tvState.current = d.current || null;
+          tvState.queue = Array.isArray(d.queue) ? d.queue : [];
+          tvState.playing = !!d.playing;
+          tvState.currentTime = Number(d.currentTime) || 0;
+          tvState.duration = Number(d.duration) || 0;
+          tvState.volume = typeof d.volume === 'number' ? d.volume : 100;
+          tvState.muted = !!d.muted;
+          tvState.rate = Number(d.rate) || 1;
+          renderDeck();
+          renderQueue();
+        }
+      }
+    });
+  }
+
+  // Smooth local clock tick while playing
+  setInterval(function () {
+    if (tvState.playing && tvState.duration > 0 && !isDraggingSeek) {
+      tvState.currentTime = Math.min(tvState.duration, tvState.currentTime + (tvState.rate || 1));
+      renderDeck();
+    }
+  }, 1000);
+
+  // Event Bindings
+  btnChangeRoom.addEventListener('click', function () {
+    var hidden = joinPanel.classList.contains('is-hidden');
+    joinPanel.classList.toggle('is-hidden', !hidden);
+    if (hidden) {
+      joinCodeInput.value = roomCode;
+      joinCodeInput.focus();
+    }
+  });
+
+  joinForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var clean = LexusSync.normalizeRoomCode(joinCodeInput.value);
+    if (clean.length < 4) {
+      showToast('اكتب الرمز الصحيح من شاشة السيارة');
+      return;
+    }
+    connectRoom(clean);
+  });
+
+  searchForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    handleSearchOrUrl(searchInput.value);
+  });
+
+  btnPastePlay.addEventListener('click', async function () {
+    if (navigator.clipboard && navigator.clipboard.readText) {
+      try {
+        var text = await navigator.clipboard.readText();
+        if (text && text.trim()) {
+          searchInput.value = text.trim();
+          handleSearchOrUrl(text.trim());
+          return;
+        }
+      } catch (e) {}
+    }
+    searchInput.focus();
+    showToast('الصق الرابط في خانة البحث واضغط بحث');
+  });
+
+  rPlayPause.addEventListener('click', function () {
+    if (sync) sync.send('toggle_play', {});
+  });
+  rBack10.addEventListener('click', function () {
+    if (sync) sync.send('seek_by', { delta: -10 });
+  });
+  rFwd10.addEventListener('click', function () {
+    if (sync) sync.send('seek_by', { delta: 10 });
+  });
+  rPrev.addEventListener('click', function () {
+    if (sync) sync.send('prev', {});
+  });
+  rNext.addEventListener('click', function () {
+    if (sync) sync.send('next', {});
+  });
+  rMute.addEventListener('click', function () {
+    if (sync) sync.send('toggle_mute', {});
+  });
+  rToggleQr.addEventListener('click', function () {
+    if (sync) sync.send('toggle_qr', {});
+  });
+  rRate.addEventListener('click', function () {
+    var idx = RATES.indexOf(tvState.rate);
+    var nextRate = RATES[(idx + 1) % RATES.length];
+    tvState.rate = nextRate;
+    rRate.textContent = nextRate + 'x';
+    if (sync) sync.send('set_rate', { rate: nextRate });
+  });
+
+  seekSlider.addEventListener('input', function () {
+    isDraggingSeek = true;
+    timeCurrent.textContent = LexusSync.formatTime(Number(seekSlider.value));
+  });
+
+  seekSlider.addEventListener('change', function () {
+    var target = Number(seekSlider.value);
+    isDraggingSeek = false;
+    tvState.currentTime = target;
+    if (sync) sync.send('seek_to', { seconds: target });
+  });
+
+  volumeSlider.addEventListener('input', function () {
+    var vol = Number(volumeSlider.value);
+    tvState.volume = vol;
+    clearTimeout(volDebounce);
+    volDebounce = setTimeout(function () {
+      if (sync) sync.send('set_volume', { volume: vol });
+    }, 180);
+  });
+
+  tabButtons.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      switchTab(btn.dataset.tab);
+    });
+  });
+
+  btnClearQueue.addEventListener('click', function () {
+    if (sync) sync.send('queue_clear', {});
+  });
+
+  btnClearHistory.addEventListener('click', function () {
+    try { localStorage.removeItem(HISTORY_KEY); } catch (e) {}
+    renderHistory();
+  });
+
+  // Initialize
+  renderHistory();
+  renderDeck();
+
+  var params = new URLSearchParams(window.location.search);
+  var urlRoom = LexusSync.normalizeRoomCode(params.get('room'));
+  var savedRoom = '';
+  try { savedRoom = LexusSync.normalizeRoomCode(localStorage.getItem(ROOM_KEY)); } catch (e) {}
+
+  if (urlRoom && urlRoom.length >= 4) {
+    connectRoom(urlRoom);
+  } else if (savedRoom && savedRoom.length >= 4) {
+    connectRoom(savedRoom);
+  } else {
+    setStatus('ادخل رمز شاشة السيارة للربط', '');
+    joinPanel.classList.remove('is-hidden');
+    remoteMain.classList.add('is-hidden');
+  }
+})();
