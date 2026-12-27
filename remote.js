@@ -19,6 +19,9 @@
   var joinPanel = document.getElementById('join-panel');
   var joinForm = document.getElementById('join-form');
   var joinCodeInput = document.getElementById('join-code-input');
+  var roomHintBanner = document.getElementById('room-hint-banner');
+  var hintRoomCode = document.getElementById('hint-room-code');
+  var btnHintChange = document.getElementById('btn-hint-change');
   var remoteMain = document.getElementById('remote-main');
 
   var searchForm = document.getElementById('search-form');
@@ -80,6 +83,8 @@
   var sync = null;
   var roomCode = '';
   var tvAlive = false;
+  var helloTimer = null;
+  var hintTimer = null;
   var isDraggingSeek = false;
   var volDebounce = null;
   var toastTimer = null;
@@ -463,12 +468,22 @@
     window.history.replaceState({}, '', url.toString());
 
     headerRoomCode.textContent = LexusSync.formatRoomCode(roomCode);
+    if (hintRoomCode) hintRoomCode.textContent = LexusSync.formatRoomCode(roomCode);
+    if (roomHintBanner) roomHintBanner.classList.add('is-hidden');
     joinPanel.classList.add('is-hidden');
     remoteMain.classList.remove('is-hidden');
 
     if (sync) sync.destroy();
+    if (helloTimer) { clearInterval(helloTimer); helloTimer = null; }
+    if (hintTimer) { clearTimeout(hintTimer); hintTimer = null; }
     tvAlive = false;
     setStatus('جاري الاتصال بشاشة السيارة…', 'connecting');
+
+    hintTimer = setTimeout(function () {
+      if (!tvAlive && roomHintBanner) {
+        roomHintBanner.classList.remove('is-hidden');
+      }
+    }, 4500);
 
     sync = LexusSync.createSyncChannel({
       room: roomCode,
@@ -479,6 +494,16 @@
           if (!tvAlive) {
             setStatus('بانتظار فتح شاشة السيارة…', '');
           }
+          if (!helloTimer) {
+            helloTimer = setInterval(function () {
+              if (!tvAlive && sync && sync.isOpen()) {
+                sync.send('remote_hello', {});
+              } else if (tvAlive && helloTimer) {
+                clearInterval(helloTimer);
+                helloTimer = null;
+              }
+            }, 2000);
+          }
         } else if (st === 'reconnecting' || st === 'error') {
           setStatus('انقطع الاتصال، جاري المحاولة…', 'error');
         }
@@ -486,6 +511,9 @@
       onMessage: function (msg) {
         if (msg.role === 'tv' && msg.type === 'tv_state') {
           tvAlive = true;
+          if (roomHintBanner) roomHintBanner.classList.add('is-hidden');
+          if (hintTimer) { clearTimeout(hintTimer); hintTimer = null; }
+          if (helloTimer) { clearInterval(helloTimer); helloTimer = null; }
           setStatus('متصل بشاشة السيارة', 'connected');
           var d = msg.data || {};
           tvState.current = d.current || null;
@@ -526,6 +554,15 @@
       joinCodeInput.focus();
     }
   });
+
+  if (btnHintChange) {
+    btnHintChange.addEventListener('click', function () {
+      joinPanel.classList.remove('is-hidden');
+      joinCodeInput.value = roomCode;
+      joinCodeInput.focus();
+      joinCodeInput.select();
+    });
+  }
 
   joinForm.addEventListener('submit', function (e) {
     e.preventDefault();

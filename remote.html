@@ -8,8 +8,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./tokens.css?v=4">
-  <link rel="stylesheet" href="./styles.css?v=4">
+  <link rel="stylesheet" href="./tokens.css?v=5">
+  <link rel="stylesheet" href="./styles.css?v=5">
 </head>
 <body>
   <div class="remote-shell">
@@ -43,6 +43,12 @@
         <button type="submit" class="btn btn--primary">ربط</button>
       </form>
     </section>
+
+    <!-- Mismatch / Waiting Hint Banner -->
+    <div class="room-hint-banner is-hidden" id="room-hint-banner">
+      <span>تأكد إن الرمز (<strong class="num" id="hint-room-code">------</strong>) مطابق للرمز الظاهر على شاشة السيارة.</span>
+      <button type="button" class="btn btn--sm btn--primary" id="btn-hint-change">تغيير الرمز</button>
+    </div>
 
     <!-- Main Remote Content -->
     <main id="remote-main">
@@ -187,7 +193,7 @@
 
   <div class="remote-toast is-hidden" id="remote-toast" role="status" aria-live="polite"></div>
 
-  <script src="./sync.js?v=4"></script>
-  <script src="./remote.js?v=4"></script>
+  <script src="./sync.js?v=5"></script>
+  <script src="./remote.js?v=5"></script>
 </body>
 </html>

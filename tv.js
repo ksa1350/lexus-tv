@@ -778,10 +778,14 @@
   }, 500);
 
   setInterval(function () {
-    if (remoteConnected && state.current && state.playing) {
+    if (!sync || !sync.isOpen()) return;
+    if (!remoteConnected) {
+      // Continuously announce availability until Phone pairs
+      broadcastState();
+    } else if (state.current && state.playing) {
       broadcastState();
     }
-  }, 1500);
+  }, 2000);
 
   // Tap/Click on Video toggles pure Edge-to-Edge Fullscreen (NEVER turns screen black!)
   clickLayer.addEventListener('click', function () {

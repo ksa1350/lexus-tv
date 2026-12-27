@@ -1,10 +1,11 @@
-// Shared real-time sync (MQTT 3.1.1 over WSS) & fast YouTube utilities
+// Shared real-time sync: Multi-Broker Parallel MQTT 3.1.1 over WSS (Port 443 + 8084 + 8884)
 (function (global) {
   'use strict';
 
   var MQTT_BROKERS = [
-    'wss://broker.emqx.io:8084/mqtt',
-    'wss://broker.hivemq.com:8884/mqtt'
+    { name: 'shiftr443', url: 'wss://public.cloud.shiftr.io', user: 'public', pass: 'public' },
+    { name: 'emqx8084', url: 'wss://broker.emqx.io:8084/mqtt', user: '', pass: '' },
+    { name: 'hivemq8884', url: 'wss://broker.hivemq.com:8884/mqtt', user: '', pass: '' }
   ];
   var TOPIC_PREFIX = 'lexustv/v2/';
   var PIPED_INSTANCES = [
@@ -61,12 +62,22 @@
     return new Uint8Array(arr);
   }
 
-  function buildConnectPacket(clientId) {
+  function buildConnectPacket(clientId, user, pass) {
+    var flags = 0x02; // cleanSession
+    var plParts = [mqttStr(clientId)];
+    if (user) {
+      flags |= 0x80;
+      plParts.push(mqttStr(user));
+    }
+    if (pass) {
+      flags |= 0x40;
+      plParts.push(mqttStr(pass));
+    }
     var vh = concatBytes([
       mqttStr('MQTT'),
-      new Uint8Array([0x04, 0x02, 0x00, 0x14]) // MQTT 3.1.1, cleanSession=1, keepalive=20s
+      new Uint8Array([0x04, flags, 0x00, 0x14]) // MQTT 3.1.1, keepalive=20s
     ]);
-    var pl = mqttStr(clientId);
+    var pl = concatBytes(plParts);
     return concatBytes([new Uint8Array([0x10]), mqttRemLen(vh.length + pl.length), vh, pl]);
   }
 
@@ -249,7 +260,6 @@
       });
   }
 
-  // Race all Piped instances in parallel for fastest response
   function searchYouTube(query) {
     var q = String(query || '').trim();
     if (!q) return Promise.resolve([]);
@@ -279,6 +289,7 @@
     });
   }
 
+  // Connects to ALL brokers simultaneously (Port 443 + 8084 + 8884) so car firewalls never block it and split-brain never happens!
   function createSyncChannel(options) {
     var room = normalizeRoomCode(options.room);
     var role = options.role || 'tv';
@@ -287,54 +298,67 @@
 
     var clientId = 'lxtv_' + role + '_' + Math.random().toString(36).slice(2, 10);
     var topic = TOPIC_PREFIX + room;
-    var brokerIdx = 0;
-    var ws = null;
     var closed = false;
-    var ready = false;
-    var retryMs = 400;
-    var retryTimer = null;
-    var pingTimer = null;
+    var lastAggStatus = '';
     var outbox = [];
     var seenIds = [];
     var seenSet = {};
+    var links = [];
 
     function rememberId(id) {
       if (!id) return false;
       if (seenSet[id]) return true;
       seenSet[id] = true;
       seenIds.push(id);
-      if (seenIds.length > 250) {
+      if (seenIds.length > 300) {
         var old = seenIds.shift();
         delete seenSet[old];
       }
       return false;
     }
 
-    function stopTimers() {
-      if (pingTimer) {
-        clearInterval(pingTimer);
-        pingTimer = null;
+    function openCount() {
+      var n = 0;
+      for (var i = 0; i < links.length; i++) {
+        if (links[i].ready && links[i].ws && links[i].ws.readyState === 1) n++;
       }
-      if (retryTimer) {
-        clearTimeout(retryTimer);
-        retryTimer = null;
+      return n;
+    }
+
+    function updateAggregateStatus() {
+      if (closed) return;
+      var count = openCount();
+      var next = count > 0 ? 'open' : (lastAggStatus === 'open' ? 'reconnecting' : 'connecting');
+      if (next !== lastAggStatus) {
+        lastAggStatus = next;
+        onStatus(next);
       }
     }
 
     function flushOutbox() {
-      if (!ready || !ws || ws.readyState !== 1) return;
+      if (openCount() === 0) return;
       while (outbox.length > 0) {
         var jsonStr = outbox.shift();
-        try {
-          ws.send(buildPublishPacket(topic, jsonStr));
-        } catch (e) {
-          outbox.unshift(jsonStr);
-          break;
-        }
+        publishToAllOpen(jsonStr);
       }
     }
 
-    function handleIncomingBytes(buf) {
+    function publishToAllOpen(jsonStr) {
+      var pkt = buildPublishPacket(topic, jsonStr);
+      var sentAny = false;
+      for (var i = 0; i < links.length; i++) {
+        var lk = links[i];
+        if (lk.ready && lk.ws && lk.ws.readyState === 1) {
+          try {
+            lk.ws.send(pkt);
+            sentAny = true;
+          } catch (e) {}
+        }
+      }
+      return sentAny;
+    }
+
+    function handleIncomingBytes(lk, buf) {
       var offset = 0;
       while (offset + 2 <= buf.length) {
         var first = buf[offset];
@@ -362,13 +386,13 @@
         var end = pos + remLen;
 
         if (pktType === 2) {
-          if (buf[pos + 1] === 0 && ws && ws.readyState === 1) {
-            ws.send(buildSubscribePacket(1, topic));
+          if (buf[pos + 1] === 0 && lk.ws && lk.ws.readyState === 1) {
+            lk.ws.send(buildSubscribePacket(1, topic));
           }
         } else if (pktType === 9) {
-          ready = true;
-          retryMs = 400;
-          onStatus('open');
+          lk.ready = true;
+          lk.retryMs = 500;
+          updateAggregateStatus();
           flushOutbox();
         } else if (pktType === 3) {
           var tLen = (buf[pos] << 8) | buf[pos + 1];
@@ -391,82 +415,94 @@
       }
     }
 
-    function connect() {
-      if (closed || !room) return;
-      stopTimers();
-      ready = false;
-      onStatus('connecting');
+    function stopLinkTimers(lk) {
+      if (lk.pingTimer) {
+        clearInterval(lk.pingTimer);
+        lk.pingTimer = null;
+      }
+      if (lk.retryTimer) {
+        clearTimeout(lk.retryTimer);
+        lk.retryTimer = null;
+      }
+    }
 
-      var brokerUrl = MQTT_BROKERS[brokerIdx % MQTT_BROKERS.length];
+    function connectLink(lk) {
+      if (closed || !room) return;
+      stopLinkTimers(lk);
+      lk.ready = false;
+
+      var ws = null;
       try {
-        ws = new WebSocket(brokerUrl, ['mqtt']);
+        ws = new WebSocket(lk.broker.url, ['mqtt']);
         ws.binaryType = 'arraybuffer';
       } catch (e) {
-        scheduleReconnect(true);
+        scheduleLinkReconnect(lk);
         return;
       }
 
-      var socketRef = ws;
+      lk.ws = ws;
+      var sock = ws;
+      var cid = clientId + '_' + lk.index;
 
-      socketRef.onopen = function () {
-        if (closed || socketRef !== ws) return;
+      sock.onopen = function () {
+        if (closed || sock !== lk.ws) return;
         try {
-          socketRef.send(buildConnectPacket(clientId));
-          pingTimer = setInterval(function () {
-            if (ws && ws.readyState === 1) {
-              try { ws.send(buildPingPacket()); } catch (e) {}
+          sock.send(buildConnectPacket(cid, lk.broker.user, lk.broker.pass));
+          lk.pingTimer = setInterval(function () {
+            if (lk.ws && lk.ws.readyState === 1) {
+              try { lk.ws.send(buildPingPacket()); } catch (e) {}
             }
           }, 15000);
         } catch (e) {
-          scheduleReconnect(true);
+          scheduleLinkReconnect(lk);
         }
       };
 
-      socketRef.onmessage = function (ev) {
-        if (closed || socketRef !== ws) return;
+      sock.onmessage = function (ev) {
+        if (closed || sock !== lk.ws) return;
         if (ev.data && typeof ev.data.byteLength === 'number') {
           var bytes = ArrayBuffer.isView(ev.data)
             ? new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength)
             : new Uint8Array(ev.data);
-          handleIncomingBytes(bytes);
+          handleIncomingBytes(lk, bytes);
         } else if (ev.data && typeof ev.data.arrayBuffer === 'function') {
           ev.data.arrayBuffer().then(function (ab) {
-            if (!closed && socketRef === ws) handleIncomingBytes(new Uint8Array(ab));
+            if (!closed && sock === lk.ws) handleIncomingBytes(lk, new Uint8Array(ab));
           });
         }
       };
 
-      socketRef.onerror = function () {
-        if (closed || socketRef !== ws) return;
-        onStatus('error');
+      sock.onerror = function () {
+        if (closed || sock !== lk.ws) return;
       };
 
-      socketRef.onclose = function () {
-        if (closed || socketRef !== ws) return;
-        var wasReady = ready;
-        ready = false;
-        stopTimers();
-        onStatus('reconnecting');
-        scheduleReconnect(!wasReady);
+      sock.onclose = function () {
+        if (closed || sock !== lk.ws) return;
+        lk.ready = false;
+        stopLinkTimers(lk);
+        updateAggregateStatus();
+        scheduleLinkReconnect(lk);
       };
     }
 
-    function scheduleReconnect(switchBroker) {
-      if (closed || retryTimer) return;
-      if (switchBroker) brokerIdx = (brokerIdx + 1) % MQTT_BROKERS.length;
-      retryTimer = setTimeout(function () {
-        retryTimer = null;
-        retryMs = Math.min(retryMs * 1.5, 4000);
-        connect();
-      }, retryMs);
+    function scheduleLinkReconnect(lk) {
+      if (closed || lk.retryTimer) return;
+      lk.retryTimer = setTimeout(function () {
+        lk.retryTimer = null;
+        lk.retryMs = Math.min(lk.retryMs * 1.6, 8000);
+        connectLink(lk);
+      }, lk.retryMs);
     }
 
     function onVisibilityOrOnline() {
       if (closed) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (!ws || ws.readyState === 2 || ws.readyState === 3) {
-        retryMs = 300;
-        connect();
+      for (var i = 0; i < links.length; i++) {
+        var lk = links[i];
+        if (!lk.ws || lk.ws.readyState === 2 || lk.ws.readyState === 3) {
+          lk.retryMs = 400;
+          connectLink(lk);
+        }
       }
     }
 
@@ -490,43 +526,53 @@
       rememberId(msg.id);
       var serialized = JSON.stringify(msg);
 
-      if (ready && ws && ws.readyState === 1) {
-        try {
-          ws.send(buildPublishPacket(topic, serialized));
-          return Promise.resolve(true);
-        } catch (e) {}
+      if (publishToAllOpen(serialized)) {
+        return Promise.resolve(true);
       }
 
       outbox.push(serialized);
       if (outbox.length > 20) outbox.shift();
-      if (!ws || ws.readyState > 1) {
-        connect();
-      }
+      onVisibilityOrOnline();
       return Promise.resolve(true);
     }
 
     function destroy() {
       closed = true;
-      ready = false;
-      stopTimers();
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibilityOrOnline);
       }
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', onVisibilityOrOnline);
       }
-      if (ws) {
-        try { ws.close(); } catch (e) {}
-        ws = null;
+      for (var i = 0; i < links.length; i++) {
+        stopLinkTimers(links[i]);
+        if (links[i].ws) {
+          try { links[i].ws.close(); } catch (e) {}
+          links[i].ws = null;
+        }
       }
     }
 
-    connect();
+    onStatus('connecting');
+    for (var b = 0; b < MQTT_BROKERS.length; b++) {
+      var lk = {
+        index: b,
+        broker: MQTT_BROKERS[b],
+        ws: null,
+        ready: false,
+        retryMs: 500,
+        pingTimer: null,
+        retryTimer: null
+      };
+      links.push(lk);
+      connectLink(lk);
+    }
 
     return {
       room: room,
       clientId: clientId,
       send: send,
+      isOpen: function () { return openCount() > 0; },
       destroy: destroy
     };
   }
