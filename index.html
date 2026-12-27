@@ -8,24 +8,27 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./tokens.css?v=5">
-  <link rel="stylesheet" href="./styles.css?v=5">
+  <link rel="stylesheet" href="./tokens.css?v=6">
+  <link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body class="tv-body">
   <main class="tv-stage" id="tv-stage">
-    <!-- YouTube IFrame Player Container -->
+    <!-- YouTube IFrame Player Container (100% unobstructed for native fullscreen & double-click) -->
     <div class="tv-player-wrap">
       <div id="yt-player"></div>
     </div>
 
-    <!-- Transparent Tap/Click Layer: Single/Double click toggles Clean Full-Viewport Cinema Mode (never blacks out) -->
-    <div class="tv-click-layer is-hidden" id="tv-click-layer" aria-label="اضغط على الشاشة للتبديل لملء الشاشة"></div>
-
-    <!-- Top Cockpit HUD (shown when video is loaded and not in Cinema Mode) -->
+    <!-- Top Cockpit HUD (auto-hides during playback; keeps bottom YouTube native fullscreen icon clear) -->
     <header class="tv-hud-top is-hidden" id="tv-hud-top">
       <h2 class="tv-now-title" id="tv-now-title">يوتيوب السيارة</h2>
       <div class="tv-hud-meta">
         <span class="tv-conn-text" id="tv-hud-conn">بانتظار الجوال</span>
+        <button type="button" class="btn btn--sm" id="btn-play-pause" aria-label="تشغيل أو إيقاف">
+          <svg id="icon-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"></path></svg>
+          <svg id="icon-pause" class="is-hidden" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"></path></svg>
+          <span id="label-play-pause">إيقاف</span>
+        </button>
+        <button type="button" class="btn btn--sm" id="btn-next" aria-label="التالي">التالي</button>
         <button type="button" class="btn btn--sm" id="btn-show-qr">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <rect x="3" y="3" width="7" height="7"></rect>
@@ -35,51 +38,14 @@
           </svg>
           الباركود
         </button>
-        <button type="button" class="btn btn--sm" id="btn-cinema-mode">
+        <button type="button" class="btn btn--primary btn--sm" id="btn-fullscreen">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
             <path d="M8 3H3v5M21 8V3h-5M3 16v5h5M16 21h5v-5"></path>
           </svg>
-          <span id="label-cinema-mode">ملء الشاشة</span>
+          <span id="label-fullscreen">ملء الشاشة</span>
         </button>
       </div>
     </header>
-
-    <!-- Bottom Cockpit Controls (Lexus Mouse & Keyboard Friendly) -->
-    <footer class="tv-hud-bottom is-hidden" id="tv-hud-bottom">
-      <div class="tv-progress-bar" aria-hidden="true">
-        <div class="tv-progress-fill" id="tv-progress-fill"></div>
-      </div>
-      <div class="tv-controls-row">
-        <div class="tv-controls-group">
-          <button type="button" class="btn btn--sm" id="btn-prev" aria-label="السابق">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"></path></svg>
-            السابق
-          </button>
-          <button type="button" class="btn btn--sm" id="btn-back-10" aria-label="تراجع 10 ثواني">
-            <span class="num">-10s</span>
-          </button>
-          <button type="button" class="btn btn--primary btn--sm" id="btn-play-pause" aria-label="تشغيل أو إيقاف">
-            <svg id="icon-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"></path></svg>
-            <svg id="icon-pause" class="is-hidden" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"></path></svg>
-            <span id="label-play-pause">تشغيل</span>
-          </button>
-          <button type="button" class="btn btn--sm" id="btn-fwd-10" aria-label="تقديم 10 ثواني">
-            <span class="num">+10s</span>
-          </button>
-          <button type="button" class="btn btn--sm" id="btn-next" aria-label="التالي">
-            التالي
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"></path></svg>
-          </button>
-        </div>
-
-        <div class="tv-controls-group">
-          <span class="tv-time-readout" id="tv-time-readout">0:00 / 0:00</span>
-          <button type="button" class="btn btn--sm" id="btn-vol-down" aria-label="خفض الصوت">-</button>
-          <button type="button" class="btn btn--sm" id="btn-mute" aria-label="كتم الصوت">كتم</button>
-          <button type="button" class="btn btn--sm" id="btn-vol-up" aria-label="رفع الصوت">+</button>
-        </div>
-      </div>
-    </footer>
 
     <!-- Autoplay Audio Unlock Overlay -->
     <div class="tv-unmute-overlay is-hidden" id="tv-unmute-overlay">
@@ -123,7 +89,7 @@
             </li>
             <li>
               <span class="tv-step-num">03</span>
-              <span>تحكم بملء الشاشة والجودة والترجمة والصوت والقائمة مباشرة من جوالك.</span>
+              <span>اضغط "ملء الشاشة" هنا أو اضغط ضغطتين على الفيديو لملء الشاشة بالكامل.</span>
             </li>
           </ol>
 
@@ -131,6 +97,7 @@
             <span class="tv-conn-text" id="tv-pair-status" data-state="connecting">جاري تجهيز الاتصال…</span>
             <div class="tv-pair-actions">
               <button type="button" class="btn btn--primary is-hidden" id="btn-close-qr">رجوع للفيديو</button>
+              <button type="button" class="btn" id="btn-pair-fullscreen">ملء الشاشة</button>
               <button type="button" class="btn btn--ghost" id="btn-new-code">رمز جديد</button>
               <a class="btn btn--ghost" id="link-open-remote" href="./remote.html">وضع ريموت الجوال</a>
             </div>
@@ -143,9 +110,9 @@
     <div class="tv-toast is-hidden" id="tv-toast" role="status" aria-live="polite"></div>
   </main>
 
-  <script src="./qr-lib.js?v=5"></script>
-  <script src="./sync.js?v=5"></script>
-  <script src="./tv.js?v=5"></script>
+  <script src="./qr-lib.js?v=6"></script>
+  <script src="./sync.js?v=6"></script>
+  <script src="./tv.js?v=6"></script>
   <script src="https://www.youtube.com/iframe_api" async></script>
 </body>
 </html>

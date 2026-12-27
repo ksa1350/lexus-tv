@@ -215,7 +215,7 @@
     volumeSlider.value = String(tvState.volume);
     rVolPct.textContent = (tvState.muted ? 0 : tvState.volume) + '%';
 
-    rCinema.textContent = tvState.cinema ? 'إظهار الأزرار (خروج فل)' : 'فل كامل للشاشة';
+    rCinema.textContent = tvState.cinema ? 'إظهار الشريط العلوي' : 'إخفاء الشريط العلوي';
     rCinema.classList.toggle('btn--active', !!tvState.cinema);
 
     rCaptions.textContent = tvState.captions ? 'الترجمة: تشغيل' : 'الترجمة: إيقاف';
@@ -644,7 +644,7 @@
     tvState.cinema = !tvState.cinema;
     renderDeck();
     if (sync) sync.send('toggle_cinema', { enabled: tvState.cinema });
-    showToast(tvState.cinema ? 'تم تفعيل فل الشاشة على السيارة' : 'تم إظهار الأزرار');
+    showToast(tvState.cinema ? 'تم إخفاء الشريط العلوي' : 'تم إظهار الشريط العلوي');
   });
 
   rCaptions.addEventListener('click', function () {

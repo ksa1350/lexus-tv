@@ -13,36 +13,27 @@
   }
 
   var stage = document.getElementById('tv-stage');
-  var clickLayer = document.getElementById('tv-click-layer');
   var qrOverlay = document.getElementById('tv-qr-overlay');
   var qrContainer = document.getElementById('qr-container');
   var roomCodeEl = document.getElementById('tv-room-code');
   var pairStatusEl = document.getElementById('tv-pair-status');
   var hudTop = document.getElementById('tv-hud-top');
-  var hudBottom = document.getElementById('tv-hud-bottom');
   var hudConn = document.getElementById('tv-hud-conn');
   var nowTitleEl = document.getElementById('tv-now-title');
-  var progressFill = document.getElementById('tv-progress-fill');
-  var timeReadout = document.getElementById('tv-time-readout');
   var unmuteOverlay = document.getElementById('tv-unmute-overlay');
   var toastEl = document.getElementById('tv-toast');
 
   var btnShowQr = document.getElementById('btn-show-qr');
   var btnCloseQr = document.getElementById('btn-close-qr');
   var btnNewCode = document.getElementById('btn-new-code');
-  var btnCinemaMode = document.getElementById('btn-cinema-mode');
-  var labelCinemaMode = document.getElementById('label-cinema-mode');
+  var btnPairFullscreen = document.getElementById('btn-pair-fullscreen');
+  var btnFullscreen = document.getElementById('btn-fullscreen');
+  var labelFullscreen = document.getElementById('label-fullscreen');
   var btnPlayPause = document.getElementById('btn-play-pause');
   var iconPlay = document.getElementById('icon-play');
   var iconPause = document.getElementById('icon-pause');
   var labelPlayPause = document.getElementById('label-play-pause');
-  var btnBack10 = document.getElementById('btn-back-10');
-  var btnFwd10 = document.getElementById('btn-fwd-10');
-  var btnPrev = document.getElementById('btn-prev');
   var btnNext = document.getElementById('btn-next');
-  var btnMute = document.getElementById('btn-mute');
-  var btnVolDown = document.getElementById('btn-vol-down');
-  var btnVolUp = document.getElementById('btn-vol-up');
   var btnUnlockAudio = document.getElementById('btn-unlock-audio');
   var linkOpenRemote = document.getElementById('link-open-remote');
 
@@ -154,7 +145,63 @@
     hudConn.dataset.state = st || '';
   }
 
-  // Pure Edge-to-Edge Full-Viewport Cinema Mode (NEVER calls broken WebView requestFullscreen!)
+  function isFullscreenActive() {
+    return !!(
+      document.fullscreenElement ||
+      document.webkitFullscreenElement ||
+      document.mozFullScreenElement ||
+      document.msFullscreenElement
+    );
+  }
+
+  // Request native fullscreen directly on the YouTube iframe when a video is playing (prevents WebView div black-screen!)
+  function requestNativeFullscreen(targetEl) {
+    var el = targetEl;
+    if (!el) {
+      if (player && typeof player.getIframe === 'function' && state.current && !state.qrVisible) {
+        el = player.getIframe();
+      } else {
+        el = document.documentElement;
+      }
+    }
+    var fn = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen;
+    if (fn) {
+      try {
+        var res = fn.call(el);
+        if (res && typeof res.catch === 'function') {
+          res.catch(function () {});
+        }
+      } catch (e) {}
+    }
+  }
+
+  function exitNativeFullscreen() {
+    var fn = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
+    if (fn) {
+      try {
+        var res = fn.call(document);
+        if (res && typeof res.catch === 'function') {
+          res.catch(function () {});
+        }
+      } catch (e) {}
+    }
+  }
+
+  function toggleNativeFullscreen(targetEl) {
+    if (isFullscreenActive()) {
+      exitNativeFullscreen();
+    } else {
+      requestNativeFullscreen(targetEl);
+    }
+  }
+
+  function updateFullscreenLabel() {
+    var fs = isFullscreenActive();
+    var text = fs ? 'تصغير الشاشة' : 'ملء الشاشة';
+    if (labelFullscreen) labelFullscreen.textContent = text;
+    if (btnPairFullscreen) btnPairFullscreen.textContent = text;
+  }
+
   function setCinemaMode(enabled) {
     state.cinema = !!enabled;
     if (state.cinema) {
@@ -163,10 +210,8 @@
       stage.classList.add('is-hud-hidden');
       toastEl.classList.add('is-hidden');
       clearTimeout(hudTimer);
-      if (labelCinemaMode) labelCinemaMode.textContent = 'إظهار الأزرار';
     } else {
       stage.classList.remove('is-cinema');
-      if (labelCinemaMode) labelCinemaMode.textContent = 'ملء الشاشة';
       revealHud();
     }
     broadcastState();
@@ -197,15 +242,13 @@
     if (state.playing && !state.qrVisible) {
       hudTimer = setTimeout(function () {
         stage.classList.add('is-hud-hidden');
-      }, 3800);
+      }, 4000);
     }
   }
 
   function updateHudUI() {
     if (state.current) {
       hudTop.classList.remove('is-hidden');
-      hudBottom.classList.remove('is-hidden');
-      clickLayer.classList.remove('is-hidden');
       nowTitleEl.textContent = state.current.title || 'فيديو يوتيوب';
     }
     if (state.playing) {
@@ -217,12 +260,6 @@
       iconPause.classList.add('is-hidden');
       labelPlayPause.textContent = 'تشغيل';
     }
-    btnMute.textContent = state.muted ? 'فك الكتم' : 'كتم (' + state.volume + '%)';
-    var dur = state.duration || 0;
-    var cur = state.currentTime || 0;
-    timeReadout.textContent = LexusSync.formatTime(cur) + ' / ' + LexusSync.formatTime(dur);
-    var ratio = dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
-    progressFill.style.transform = 'scaleX(' + ratio.toFixed(4) + ')';
   }
 
   function broadcastState() {
@@ -268,7 +305,6 @@
         if (typeof player.setPlaybackQuality === 'function') {
           player.setPlaybackQuality(chosen);
         }
-        // Force immediate quality switch at current timestamp when requested by user
         if (forceReload && state.current && state.current.videoId) {
           var t = typeof player.getCurrentTime === 'function' ? player.getCurrentTime() : state.currentTime;
           player.loadVideoById({
@@ -348,13 +384,13 @@
 
     var playerVars = {
       autoplay: 1,
-      controls: 0,
+      controls: 1,
       rel: 0,
       modestbranding: 1,
       playsinline: 1,
       iv_load_policy: 3,
       cc_load_policy: state.captions ? 1 : 0,
-      fs: 0,
+      fs: 1,
       enablejsapi: 1
     };
 
@@ -374,6 +410,11 @@
         onReady: function (ev) {
           playerReady = true;
           try {
+            var iframe = ev.target.getIframe();
+            if (iframe) {
+              iframe.setAttribute('allowfullscreen', 'true');
+              iframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen');
+            }
             ev.target.setVolume(state.volume);
             if (pendingLoad && pendingLoad.videoId && pendingLoad.videoId !== initialVideoId) {
               var toPlay = pendingLoad;
@@ -773,37 +814,19 @@
       var d = player.getDuration();
       if (Number.isFinite(t)) state.currentTime = t;
       if (Number.isFinite(d) && d > 0) state.duration = d;
-      updateHudUI();
     } catch (e) {}
   }, 500);
 
   setInterval(function () {
     if (!sync || !sync.isOpen()) return;
     if (!remoteConnected) {
-      // Continuously announce availability until Phone pairs
       broadcastState();
     } else if (state.current && state.playing) {
       broadcastState();
     }
   }, 2000);
 
-  // Tap/Click on Video toggles pure Edge-to-Edge Fullscreen (NEVER turns screen black!)
-  clickLayer.addEventListener('click', function () {
-    userInteracted = true;
-    if (!unmuteOverlay.classList.contains('is-hidden')) {
-      unlockAudio();
-      return;
-    }
-    if (player && playerReady && state.current && !state.playing) {
-      try {
-        player.unMute();
-        player.playVideo();
-        state.muted = false;
-      } catch (e) {}
-    }
-    setCinemaMode(!state.cinema);
-  });
-
+  // Car Screen Controls
   btnUnlockAudio.addEventListener('click', unlockAudio);
   unmuteOverlay.addEventListener('click', unlockAudio);
 
@@ -828,10 +851,20 @@
     showToast('تم إنشاء رمز ربط جديد');
   });
 
-  btnCinemaMode.addEventListener('click', function () {
+  btnFullscreen.addEventListener('click', function () {
     userInteracted = true;
-    setCinemaMode(!state.cinema);
+    toggleNativeFullscreen();
   });
+
+  if (btnPairFullscreen) {
+    btnPairFullscreen.addEventListener('click', function () {
+      userInteracted = true;
+      toggleNativeFullscreen(document.documentElement);
+    });
+  }
+
+  document.addEventListener('fullscreenchange', updateFullscreenLabel);
+  document.addEventListener('webkitfullscreenchange', updateFullscreenLabel);
 
   btnPlayPause.addEventListener('click', function () {
     userInteracted = true;
@@ -840,58 +873,15 @@
     else player.playVideo();
   });
 
-  btnBack10.addEventListener('click', function () {
-    userInteracted = true;
-    if (player && playerReady) {
-      player.seekTo(Math.max(0, state.currentTime - 10), true);
-    }
-  });
-
-  btnFwd10.addEventListener('click', function () {
-    userInteracted = true;
-    if (player && playerReady) {
-      player.seekTo(state.currentTime + 10, true);
-    }
-  });
-
-  btnPrev.addEventListener('click', function () {
-    userInteracted = true;
-    playPrev();
-  });
-
   btnNext.addEventListener('click', function () {
     userInteracted = true;
     playNext();
   });
 
-  btnMute.addEventListener('click', function () {
-    userInteracted = true;
-    if (!player || !playerReady) return;
-    if (state.muted) {
-      player.unMute();
-      state.muted = false;
-      unmuteOverlay.classList.add('is-hidden');
-    } else {
-      player.mute();
-      state.muted = true;
-    }
-    updateHudUI();
-    broadcastState();
-  });
-
-  btnVolDown.addEventListener('click', function () {
-    userInteracted = true;
-    setVolumeSafe(state.volume - 10);
-  });
-
-  btnVolUp.addEventListener('click', function () {
-    userInteracted = true;
-    setVolumeSafe(state.volume + 10);
-  });
-
   stage.addEventListener('mousemove', revealHud);
   stage.addEventListener('pointerdown', function () {
     userInteracted = true;
+    revealHud();
   });
 
   document.addEventListener('keydown', function (e) {
@@ -902,7 +892,7 @@
       return;
     }
     if (e.key === 'f' || e.key === 'F') {
-      setCinemaMode(!state.cinema);
+      toggleNativeFullscreen();
       return;
     }
     if (e.key === ' ' && document.activeElement === document.body) {
@@ -923,5 +913,6 @@
   });
 
   renderQR();
+  updateFullscreenLabel();
   initSync();
 })();
